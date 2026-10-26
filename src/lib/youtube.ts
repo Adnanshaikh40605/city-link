@@ -26,3 +26,26 @@ export function extractYoutubeId(input: string | null | undefined): string | nul
   }
   return trimmed;
 }
+
+/** Public view count from the YouTube Data API. Returns null when no key is set. */
+export async function fetchYoutubeViewCount(videoId: string): Promise<number | null> {
+  const key = process.env.YOUTUBE_API_KEY;
+  if (!key) return null;
+  try {
+    const url = new URL('https://www.googleapis.com/youtube/v3/videos');
+    url.searchParams.set('part', 'statistics');
+    url.searchParams.set('id', videoId);
+    url.searchParams.set('key', key);
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const body = (await res.json()) as {
+      items?: { statistics?: { viewCount?: string } }[];
+    };
+    const raw = body.items?.[0]?.statistics?.viewCount;
+    if (!raw) return null;
+    const count = Number(raw);
+    return Number.isFinite(count) ? count : null;
+  } catch {
+    return null;
+  }
+}

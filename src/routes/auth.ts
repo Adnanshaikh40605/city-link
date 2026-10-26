@@ -9,6 +9,7 @@ import {
   verifyPassword,
 } from '../lib/auth.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { isUsernameTaken, suggestUsernames, usernameError } from '../lib/username.js';
 
 const router = Router();
 
@@ -18,6 +19,12 @@ router.post('/signup', async (req, res) => {
   const schema = z.object({
     name: z.string().trim().min(2).max(80),
     email: emailSchema,
+    username: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .regex(/^[a-z0-9._]{3,24}$/, 'Invalid username.'),
+    phone: z.string().trim().max(20).optional().default(''),
     password: z.string().min(6).max(128),
     confirmPassword: z.string().min(6).max(128),
   });
@@ -25,7 +32,7 @@ router.post('/signup', async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid signup data.', details: parsed.error.flatten() });
   }
-  const { name, email, password, confirmPassword } = parsed.data;
+  const { name, email, username, phone, password, confirmPassword } = parsed.data;
   if (password !== confirmPassword) {
     return res.status(400).json({ error: 'Passwords do not match.' });
   }
@@ -36,10 +43,19 @@ router.post('/signup', async (req, res) => {
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
+  const taken = await prisma.user.findUnique({ where: { username } });
+  if (taken) {
+    return res.status(409).json({
+      error: `This username is already taken. Try ${username}${username.length}.`,
+    });
+  }
 
   const user = await prisma.user.create({
     data: {
       name,
+      nickname: name,
+      username,
+      phone,
       email: email.toLowerCase(),
       passwordHash: await hashPassword(password),
     },
@@ -49,32 +65,54 @@ router.post('/signup', async (req, res) => {
   return res.status(201).json({ token, user: publicUser(user) });
 });
 
+router.get('/username', async (req, res) => {
+  const raw = typeof req.query.q === 'string' ? req.query.q : '';
+  const formatError = usernameError(raw);
+  if (formatError) return res.json({ available: false, error: formatError, suggestions: [] });
+  const taken = await isUsernameTaken(raw);
+  const suggestions = taken ? await suggestUsernames(raw) : [];
+  return res.json({
+    available: !taken,
+    error: taken ? 'Username not available.' : null,
+    suggestions,
+  });
+});
+
 router.post('/login', async (req, res) => {
   const schema = z.object({
-    email: emailSchema,
+    email: z.string().optional(),
+    identifier: z.string().optional(),
     password: z.string().min(1),
   });
   const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    return res.status(400).json({ error: 'Enter a valid email and password.' });
+  const identifier = (parsed.success ? parsed.data.identifier || parsed.data.email || '' : '').trim();
+  if (!parsed.success || !identifier) {
+    return res.status(400).json({ error: 'Enter your username, email or mobile number.' });
   }
 
-  const user = await prisma.user.findUnique({
-    where: { email: parsed.data.email.toLowerCase() },
-  });
+  const user = identifier.includes('@')
+    ? await prisma.user.findUnique({ where: { email: identifier.toLowerCase() } })
+    : await prisma.user.findFirst({
+        where: {
+          OR: [
+            { username: identifier.toLowerCase() },
+            { phone: identifier },
+          ],
+        },
+      });
   if (!user || user.status !== 'active') {
-    return res.status(401).json({ error: 'Invalid email or password.' });
+    return res.status(401).json({ error: 'Invalid account or password.' });
   }
   const ok = await verifyPassword(parsed.data.password, user.passwordHash);
   if (!ok) {
-    return res.status(401).json({ error: 'Invalid email or password.' });
+    return res.status(401).json({ error: 'Invalid account or password.' });
   }
 
   return res.json({ token: signToken(user), user: publicUser(user) });
 });
 
 router.post('/logout', requireAuth, async (_req, res) => {
-  // Stateless JWT ù client discards token. Endpoint exists for product flow.
+  // Stateless JWT - client discards token. Endpoint exists for product flow.
   return res.json({ ok: true });
 });
 
@@ -113,7 +151,7 @@ router.post('/password-recovery', async (req, res) => {
   if (process.env.EXPOSE_RESET_TOKEN === 'true') {
     payload.resetToken = rawToken;
     payload.devNote =
-      'EXPOSE_RESET_TOKEN=true ù use this token with POST /auth/password-reset. Configure email in production.';
+      'EXPOSE_RESET_TOKEN=true - use this token with POST /auth/password-reset. Configure email in production.';
   }
   return res.json(payload);
 });

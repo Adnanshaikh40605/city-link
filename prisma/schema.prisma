@@ -16,6 +16,14 @@ enum MatchStatus {
   UPCOMING
   LIVE
   COMPLETED
+  HIGHLIGHTS
+}
+
+enum PollStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  CLOSED
 }
 
 enum ContentType {
@@ -35,31 +43,37 @@ enum ShowCategory {
   EDUCATION
 }
 
+enum MediaContentType {
+  IMAGE
+  VIDEO
+}
+
 model User {
-  id           String         @id @default(cuid())
+  id           String              @id @default(cuid())
   name         String
-  email        String         @unique
-  username     String?        @unique
+  email        String              @unique
+  username     String?             @unique
   nickname     String?
+  bio          String              @default("")
   passwordHash String
   profileImage String?
-  phone        String         @default("")
-  role         UserRole       @default(USER)
-  status       String         @default("active")
-  createdAt    DateTime       @default(now())
-  updatedAt    DateTime       @updatedAt
+  phone        String              @default("")
+  role         UserRole            @default(USER)
+  status       String              @default("active")
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
   watchHistory WatchHistory[]
   resetTokens  PasswordResetToken[]
 }
 
 model PasswordResetToken {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   userId    String
   tokenHash String
   expiresAt DateTime
   usedAt    DateTime?
-  createdAt DateTime @default(now())
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
 }
@@ -117,16 +131,32 @@ model Photo {
 }
 
 model News {
-  id             String   @id @default(cuid())
+  id             String           @id @default(cuid())
   title          String
+  contentType    MediaContentType @default(IMAGE)
   youtubeVideoId String?
-  thumbnail      String   @default("")
-  description    String   @default("")
-  publishedAt    DateTime @default(now())
-  featured       Boolean  @default(false)
-  published      Boolean  @default(true)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  thumbnail      String           @default("")
+  description    String           @default("")
+  publishedAt    DateTime         @default(now())
+  featured       Boolean          @default(false)
+  published      Boolean          @default(true)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+}
+
+model Collection {
+  id          String       @id @default(cuid())
+  title       String
+  description String       @default("")
+  thumbnail   String       @default("")
+  category    ShowCategory
+  published   Boolean      @default(false)
+  featured    Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  shows       Show[]
+
+  @@index([category, published])
 }
 
 model Show {
@@ -134,19 +164,54 @@ model Show {
   title          String
   description    String       @default("")
   category       ShowCategory @default(EVENTS)
+  collectionId   String?
   videoSource    VideoSource  @default(YOUTUBE)
   youtubeVideoId String?
   videoFileUrl   String?
   thumbnail      String       @default("")
   duration       String       @default("")
   views          Int          @default(0)
+  youtubeViews   Int?
   featured       Boolean      @default(false)
   published      Boolean      @default(false)
   publishedAt    DateTime     @default(now())
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
+  collection     Collection?  @relation(fields: [collectionId], references: [id], onDelete: SetNull)
+  videoViews     VideoView[]
 
   @@index([category, published])
+  @@index([collectionId])
+}
+
+model VideoView {
+  id        String   @id @default(cuid())
+  showId    String
+  viewerKey String
+  createdAt DateTime @default(now())
+  show      Show     @relation(fields: [showId], references: [id], onDelete: Cascade)
+
+  @@index([showId, createdAt])
+  @@index([showId, viewerKey, createdAt])
+}
+
+model DailyUpdate {
+  id             String           @id @default(cuid())
+  title          String
+  description    String           @default("")
+  contentType    MediaContentType
+  imageUrl       String?
+  videoSource    VideoSource      @default(YOUTUBE)
+  youtubeVideoId String?
+  videoFileUrl   String?
+  thumbnail      String           @default("")
+  published      Boolean          @default(false)
+  featured       Boolean          @default(false)
+  publishedAt    DateTime         @default(now())
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  @@index([published, publishedAt])
 }
 
 model Broadcast {
@@ -158,6 +223,51 @@ model Broadcast {
   pushStatus  String   @default("pending")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+model Poll {
+  id                 String       @id @default(cuid())
+  question           String
+  description        String       @default("")
+  category           ShowCategory
+  banner             String       @default("")
+  status             PollStatus   @default(DRAFT)
+  showResultsDuring  Boolean      @default(false)
+  startsAt           DateTime
+  endsAt             DateTime
+  matchId            String?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+  options            PollOption[]
+  votes              Vote[]
+
+  @@index([category, status])
+  @@index([matchId, status])
+}
+
+model PollOption {
+  id        String @id @default(cuid())
+  pollId    String
+  label     String
+  imageUrl  String @default("")
+  sortOrder Int    @default(0)
+  poll      Poll   @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  votes     Vote[]
+
+  @@index([pollId, sortOrder])
+}
+
+model Vote {
+  id        String   @id @default(cuid())
+  pollId    String
+  optionId  String
+  userId    String
+  createdAt DateTime @default(now())
+  poll      Poll     @relation(fields: [pollId], references: [id], onDelete: Cascade)
+  option    PollOption @relation(fields: [optionId], references: [id], onDelete: Cascade)
+
+  @@unique([pollId, userId])
+  @@index([pollId, optionId])
 }
 
 model WatchHistory {

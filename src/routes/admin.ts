@@ -19,12 +19,12 @@ import { filePublicUrl, imageUpload, videoUpload } from '../lib/uploads.js';
 import { extractYoutubeId } from '../lib/youtube.js';
 
 /**
- * Phase 3 Admin APIs — all routes require an active ADMIN role.
+ * Phase 3 Admin APIs - all routes require an active ADMIN role.
  */
 const router = Router();
 router.use(requireAuth, requireAdmin);
 
-const matchStatusSchema = z.enum(['UPCOMING', 'LIVE', 'COMPLETED']);
+const matchStatusSchema = z.enum(['UPCOMING', 'LIVE', 'COMPLETED', 'HIGHLIGHTS']);
 const boolFromQuery = (value: unknown) => {
   if (value === undefined || value === null || value === '') return undefined;
   if (value === true || value === 'true' || value === '1') return true;
@@ -654,6 +654,7 @@ function serializeShow(row: {
   title: string;
   description: string;
   category: string;
+  collectionId: string | null;
   videoSource: string;
   youtubeVideoId: string | null;
   videoFileUrl: string | null;
@@ -671,6 +672,7 @@ function serializeShow(row: {
     title: row.title,
     description: row.description,
     category: row.category,
+    collectionId: row.collectionId,
     videoSource: row.videoSource,
     youtubeVideoId: row.youtubeVideoId,
     youtubeId: row.youtubeVideoId,
@@ -731,6 +733,7 @@ router.post('/shows', async (req, res) => {
     youtubeVideoId: z.string().nullable().optional(),
     videoFileUrl: z.string().nullable().optional(),
     thumbnail: z.string().optional().default(''),
+    collectionId: z.string().nullable().optional(),
     duration: z.string().optional().default(''),
     views: z.number().int().nonnegative().optional().default(0),
     featured: z.boolean().optional().default(false),
@@ -762,6 +765,7 @@ router.patch('/shows/:id', async (req, res) => {
     youtubeVideoId: z.string().nullable().optional(),
     videoFileUrl: z.string().nullable().optional(),
     thumbnail: z.string().optional(),
+    collectionId: z.string().nullable().optional(),
     duration: z.string().optional(),
     views: z.number().int().nonnegative().optional(),
     featured: z.boolean().optional(),
@@ -789,6 +793,215 @@ router.patch('/shows/:id', async (req, res) => {
     return res.json({ show: serializeShow(row) });
   } catch {
     return res.status(404).json({ error: 'Video not found.' });
+  }
+});
+
+const collectionBody = z.object({
+  title: z.string().trim().min(2).max(120),
+  description: z.string().optional().default(''),
+  thumbnail: z.string().optional().default(''),
+  category: showCategory,
+  published: z.boolean().optional().default(false),
+  featured: z.boolean().optional().default(false),
+});
+
+function serializeCollection(row: {
+  id: string;
+  title: string;
+  description: string;
+  thumbnail: string;
+  category: string;
+  published: boolean;
+  featured: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    thumbnail: row.thumbnail,
+    category: row.category,
+    published: row.published,
+    featured: row.featured,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+router.get('/collections', async (req, res) => {
+  const category =
+    typeof req.query.category === 'string' ? req.query.category : undefined;
+  const rows = await prisma.collection.findMany({
+    where:
+      category && showCategory.safeParse(category).success
+        ? { category: category as Prisma.CollectionWhereInput['category'] }
+        : undefined,
+    orderBy: { updatedAt: 'desc' },
+    include: { _count: { select: { shows: true } } },
+  });
+  return res.json({
+    data: rows.map((row) => ({
+      ...serializeCollection(row),
+      videoCount: row._count.shows,
+    })),
+  });
+});
+
+router.post('/collections', async (req, res) => {
+  const parsed = collectionBody.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid collection.' });
+  }
+  const row = await prisma.collection.create({ data: parsed.data });
+  return res.status(201).json({ collection: serializeCollection(row) });
+});
+
+router.patch('/collections/:id', async (req, res) => {
+  const parsed = z
+    .object({
+      title: z.string().trim().min(2).max(120).optional(),
+      description: z.string().optional(),
+      thumbnail: z.string().optional(),
+      category: showCategory.optional(),
+      published: z.boolean().optional(),
+      featured: z.boolean().optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid collection update.' });
+  }
+  try {
+    const row = await prisma.collection.update({
+      where: { id: req.params.id },
+      data: parsed.data,
+    });
+    return res.json({ collection: serializeCollection(row) });
+  } catch {
+    return res.status(404).json({ error: 'Collection not found.' });
+  }
+});
+
+router.delete('/collections/:id', async (req, res) => {
+  try {
+    await prisma.collection.delete({ where: { id: req.params.id } });
+    return res.json({ ok: true });
+  } catch {
+    return res.status(404).json({ error: 'Collection not found.' });
+  }
+});
+
+const dailyUpdateBody = z.object({
+  title: z.string().trim().min(2).max(140),
+  description: z.string().optional().default(''),
+  contentType: z.enum(['IMAGE', 'VIDEO']),
+  imageUrl: z.string().nullable().optional(),
+  videoSource: videoSource.optional().default('YOUTUBE'),
+  youtubeVideoId: z.string().nullable().optional(),
+  videoFileUrl: z.string().nullable().optional(),
+  thumbnail: z.string().optional().default(''),
+  published: z.boolean().optional().default(false),
+  featured: z.boolean().optional().default(false),
+});
+
+function serializeDailyUpdate(row: {
+  id: string;
+  title: string;
+  description: string;
+  contentType: string;
+  imageUrl: string | null;
+  videoSource: string;
+  youtubeVideoId: string | null;
+  videoFileUrl: string | null;
+  thumbnail: string;
+  published: boolean;
+  featured: boolean;
+  publishedAt: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}) {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    contentType: row.contentType,
+    imageUrl: row.imageUrl,
+    videoSource: row.videoSource,
+    youtubeVideoId: row.youtubeVideoId,
+    youtubeId: row.youtubeVideoId,
+    videoFileUrl: row.videoFileUrl,
+    thumbnail: row.thumbnail,
+    thumbnailUrl: row.thumbnail || row.imageUrl || '',
+    published: row.published,
+    featured: row.featured,
+    publishedAt: row.publishedAt.toISOString(),
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+router.get('/daily-updates', async (_req, res) => {
+  const rows = await prisma.dailyUpdate.findMany({
+    orderBy: { publishedAt: 'desc' },
+  });
+  return res.json({ data: rows.map(serializeDailyUpdate) });
+});
+
+router.post('/daily-updates', async (req, res) => {
+  const parsed = dailyUpdateBody.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid daily update.' });
+  }
+  const row = await prisma.dailyUpdate.create({
+    data: {
+      ...parsed.data,
+      youtubeVideoId: extractYoutubeId(parsed.data.youtubeVideoId),
+    },
+  });
+  return res.status(201).json({ dailyUpdate: serializeDailyUpdate(row) });
+});
+
+router.patch('/daily-updates/:id', async (req, res) => {
+  const parsed = z
+    .object({
+      title: z.string().trim().min(2).max(140).optional(),
+      description: z.string().optional(),
+      contentType: z.enum(['IMAGE', 'VIDEO']).optional(),
+      imageUrl: z.string().nullable().optional(),
+      videoSource: videoSource.optional(),
+      youtubeVideoId: z.string().nullable().optional(),
+      videoFileUrl: z.string().nullable().optional(),
+      thumbnail: z.string().optional(),
+      published: z.boolean().optional(),
+      featured: z.boolean().optional(),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid daily update.' });
+  }
+  try {
+    const row = await prisma.dailyUpdate.update({
+      where: { id: req.params.id },
+      data: {
+        ...parsed.data,
+        youtubeVideoId:
+          parsed.data.youtubeVideoId === undefined
+            ? undefined
+            : extractYoutubeId(parsed.data.youtubeVideoId),
+      },
+    });
+    return res.json({ dailyUpdate: serializeDailyUpdate(row) });
+  } catch {
+    return res.status(404).json({ error: 'Daily update not found.' });
+  }
+});
+
+router.delete('/daily-updates/:id', async (req, res) => {
+  try {
+    await prisma.dailyUpdate.delete({ where: { id: req.params.id } });
+    return res.json({ ok: true });
+  } catch {
+    return res.status(404).json({ error: 'Daily update not found.' });
   }
 });
 

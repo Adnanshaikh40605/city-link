@@ -9,6 +9,7 @@ const statusMap: Record<MatchStatus, string> = {
   UPCOMING: 'upcoming',
   LIVE: 'live',
   COMPLETED: 'completed',
+  HIGHLIGHTS: 'highlights',
 };
 
 export function serializeTournament(t: Tournament) {

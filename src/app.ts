@@ -10,6 +10,9 @@ import profileRoutes from './routes/profile.js';
 import watchHistoryRoutes from './routes/watchHistory.js';
 import adminRoutes from './routes/admin.js';
 import showsRoutes from './routes/shows.js';
+import dailyUpdateRoutes from './routes/daily-updates.js';
+import { pollsPublicRouter, pollsAdminRouter } from './routes/polls.js';
+import { requireAdmin, requireAuth } from './middleware/auth.js';
 import { UPLOAD_DIR } from './lib/uploads.js';
 
 export function createApp() {
@@ -31,6 +34,9 @@ export function createApp() {
   app.use('/profile', profileRoutes);
   app.use('/watch-history', watchHistoryRoutes);
   app.use('/shows', showsRoutes);
+  app.use('/daily-updates', dailyUpdateRoutes);
+  app.use('/polls', pollsPublicRouter);
+  app.use('/admin/polls', requireAuth, requireAdmin, pollsAdminRouter);
   app.use('/admin', adminRoutes);
 
   app.use(

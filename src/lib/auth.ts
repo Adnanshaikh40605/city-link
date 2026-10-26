@@ -41,6 +41,7 @@ export function publicUser(user: User) {
     name: user.name,
     nickname: user.nickname || user.name,
     username: user.username,
+    bio: user.bio,
     email: user.email,
     phone: user.phone,
     followers: 0,
