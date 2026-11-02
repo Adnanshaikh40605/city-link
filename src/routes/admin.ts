@@ -17,6 +17,7 @@ import {
 } from '../middleware/auth.js';
 import { filePublicUrl, imageUpload, videoUpload } from '../lib/uploads.js';
 import { extractYoutubeId } from '../lib/youtube.js';
+import { syncLinkedDailyUpdate } from '../lib/daily-update-sync.js';
 
 /**
  * Phase 3 Admin APIs - all routes require an active ADMIN role.
@@ -270,6 +271,7 @@ router.post('/matches', async (req, res) => {
     youtubeVideoId: z.string().nullable().optional(),
     videoFileUrl: z.string().nullable().optional(),
     featured: z.boolean().optional().default(false),
+    dailyUpdate: z.boolean().optional().default(false),
     published: z.boolean().optional().default(true),
   });
   const parsed = schema.safeParse(req.body);
@@ -291,6 +293,18 @@ router.post('/matches', async (req, res) => {
     },
     include: { tournament: true, photos: true },
   });
+  await syncLinkedDailyUpdate({
+    sourceType: 'MATCH',
+    sourceId: m.id,
+    enabled: m.dailyUpdate && m.published,
+    title: `${m.teamA} vs ${m.teamB}`,
+    description: m.description,
+    thumbnail: m.thumbnail,
+    youtubeVideoId: m.youtubeVideoId,
+    videoFileUrl: m.videoFileUrl,
+    videoSource: m.videoSource,
+    published: m.published,
+  });
   return res.status(201).json({
     match: serializeMatchAdmin(m),
   });
@@ -309,6 +323,7 @@ router.patch('/matches/:id', async (req, res) => {
     youtubeVideoId: z.string().nullable().optional(),
     videoFileUrl: z.string().nullable().optional(),
     featured: z.boolean().optional(),
+    dailyUpdate: z.boolean().optional(),
     published: z.boolean().optional(),
     tournamentId: z.string().optional(),
   });
@@ -338,6 +353,18 @@ router.patch('/matches/:id', async (req, res) => {
       },
       include: { tournament: true, photos: true },
     });
+    await syncLinkedDailyUpdate({
+      sourceType: 'MATCH',
+      sourceId: m.id,
+      enabled: m.dailyUpdate && m.published,
+      title: `${m.teamA} vs ${m.teamB}`,
+      description: m.description,
+      thumbnail: m.thumbnail,
+      youtubeVideoId: m.youtubeVideoId,
+      videoFileUrl: m.videoFileUrl,
+      videoSource: m.videoSource,
+      published: m.published,
+    });
     return res.json({
       match: serializeMatchAdmin(m),
     });
@@ -347,6 +374,12 @@ router.patch('/matches/:id', async (req, res) => {
 });
 
 router.delete('/matches/:id', async (req, res) => {
+  await syncLinkedDailyUpdate({
+    sourceType: 'MATCH',
+    sourceId: String(req.params.id),
+    enabled: false,
+    title: 'deleted',
+  }).catch(() => undefined);
   try {
     await prisma.match.delete({ where: { id: req.params.id } });
     return res.json({ ok: true });
@@ -490,10 +523,14 @@ router.post('/news', async (req, res) => {
   const schema = z.object({
     title: z.string().min(2),
     description: z.string().optional().default(''),
+    contentType: z.enum(['IMAGE', 'VIDEO']).optional().default('IMAGE'),
+    videoSource: z.enum(['YOUTUBE', 'UPLOAD']).optional().default('YOUTUBE'),
     thumbnail: z.string().optional().default(''),
     youtubeVideoId: z.string().nullable().optional(),
+    videoFileUrl: z.string().nullable().optional(),
     publishedAt: z.string().datetime().optional(),
     featured: z.boolean().optional().default(false),
+    dailyUpdate: z.boolean().optional().default(false),
     published: z.boolean().optional().default(true),
   });
   const parsed = schema.safeParse(req.body);
@@ -503,10 +540,24 @@ router.post('/news', async (req, res) => {
   const item = await prisma.news.create({
     data: {
       ...parsed.data,
+      youtubeVideoId: extractYoutubeId(parsed.data.youtubeVideoId),
       publishedAt: parsed.data.publishedAt
         ? new Date(parsed.data.publishedAt)
         : new Date(),
     },
+  });
+  await syncLinkedDailyUpdate({
+    sourceType: 'NEWS',
+    sourceId: item.id,
+    enabled: item.dailyUpdate && item.published,
+    title: item.title,
+    description: item.description,
+    thumbnail: item.thumbnail,
+    youtubeVideoId: item.youtubeVideoId,
+    videoFileUrl: item.videoFileUrl,
+    videoSource: item.videoSource,
+    contentType: item.contentType,
+    published: item.published,
   });
   return res.status(201).json({ news: serializeNews(item) });
 });
@@ -515,10 +566,14 @@ router.patch('/news/:id', async (req, res) => {
   const schema = z.object({
     title: z.string().min(2).optional(),
     description: z.string().optional(),
+    contentType: z.enum(['IMAGE', 'VIDEO']).optional(),
+    videoSource: z.enum(['YOUTUBE', 'UPLOAD']).optional(),
     thumbnail: z.string().optional(),
     youtubeVideoId: z.string().nullable().optional(),
+    videoFileUrl: z.string().nullable().optional(),
     publishedAt: z.string().datetime().optional(),
     featured: z.boolean().optional(),
+    dailyUpdate: z.boolean().optional(),
     published: z.boolean().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -530,10 +585,27 @@ router.patch('/news/:id', async (req, res) => {
       where: { id: req.params.id },
       data: {
         ...parsed.data,
+        youtubeVideoId:
+          parsed.data.youtubeVideoId === undefined
+            ? undefined
+            : extractYoutubeId(parsed.data.youtubeVideoId),
         publishedAt: parsed.data.publishedAt
           ? new Date(parsed.data.publishedAt)
           : undefined,
       },
+    });
+    await syncLinkedDailyUpdate({
+      sourceType: 'NEWS',
+      sourceId: item.id,
+      enabled: item.dailyUpdate && item.published,
+      title: item.title,
+      description: item.description,
+      thumbnail: item.thumbnail,
+      youtubeVideoId: item.youtubeVideoId,
+      videoFileUrl: item.videoFileUrl,
+      videoSource: item.videoSource,
+      contentType: item.contentType,
+      published: item.published,
     });
     return res.json({ news: serializeNews(item) });
   } catch {
@@ -543,6 +615,12 @@ router.patch('/news/:id', async (req, res) => {
 
 router.delete('/news/:id', async (req, res) => {
   try {
+    await syncLinkedDailyUpdate({
+      sourceType: 'NEWS',
+      sourceId: req.params.id,
+      enabled: false,
+      title: 'deleted',
+    });
     await prisma.news.delete({ where: { id: req.params.id } });
     return res.json({ ok: true });
   } catch {
@@ -662,6 +740,7 @@ function serializeShow(row: {
   duration: string;
   views: number;
   featured: boolean;
+  dailyUpdate: boolean;
   published: boolean;
   publishedAt: Date;
   createdAt: Date;
@@ -682,6 +761,7 @@ function serializeShow(row: {
     duration: row.duration,
     views: row.views,
     featured: row.featured,
+    dailyUpdate: row.dailyUpdate,
     published: row.published,
     publishedAt: row.publishedAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
@@ -737,6 +817,7 @@ router.post('/shows', async (req, res) => {
     duration: z.string().optional().default(''),
     views: z.number().int().nonnegative().optional().default(0),
     featured: z.boolean().optional().default(false),
+    dailyUpdate: z.boolean().optional().default(false),
     published: z.boolean().optional().default(false),
     publishedAt: z.string().datetime().optional(),
   });
@@ -752,6 +833,18 @@ router.post('/shows', async (req, res) => {
         ? new Date(parsed.data.publishedAt)
         : new Date(),
     },
+  });
+  await syncLinkedDailyUpdate({
+    sourceType: 'SHOW',
+    sourceId: row.id,
+    enabled: row.dailyUpdate && row.published,
+    title: row.title,
+    description: row.description,
+    thumbnail: row.thumbnail,
+    youtubeVideoId: row.youtubeVideoId,
+    videoFileUrl: row.videoFileUrl,
+    videoSource: row.videoSource,
+    published: row.published,
   });
   return res.status(201).json({ show: serializeShow(row) });
 });
@@ -769,6 +862,7 @@ router.patch('/shows/:id', async (req, res) => {
     duration: z.string().optional(),
     views: z.number().int().nonnegative().optional(),
     featured: z.boolean().optional(),
+    dailyUpdate: z.boolean().optional(),
     published: z.boolean().optional(),
     publishedAt: z.string().datetime().optional(),
   });
@@ -789,6 +883,18 @@ router.patch('/shows/:id', async (req, res) => {
           ? new Date(parsed.data.publishedAt)
           : undefined,
       },
+    });
+    await syncLinkedDailyUpdate({
+      sourceType: 'SHOW',
+      sourceId: row.id,
+      enabled: row.dailyUpdate && row.published,
+      title: row.title,
+      description: row.description,
+      thumbnail: row.thumbnail,
+      youtubeVideoId: row.youtubeVideoId,
+      videoFileUrl: row.videoFileUrl,
+      videoSource: row.videoSource,
+      published: row.published,
     });
     return res.json({ show: serializeShow(row) });
   } catch {
@@ -916,6 +1022,8 @@ function serializeDailyUpdate(row: {
   thumbnail: string;
   published: boolean;
   featured: boolean;
+  sourceType: string | null;
+  sourceId: string | null;
   publishedAt: Date;
   createdAt: Date;
   updatedAt: Date;
@@ -934,6 +1042,8 @@ function serializeDailyUpdate(row: {
     thumbnailUrl: row.thumbnail || row.imageUrl || '',
     published: row.published,
     featured: row.featured,
+    sourceType: row.sourceType,
+    sourceId: row.sourceId,
     publishedAt: row.publishedAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -1007,6 +1117,12 @@ router.delete('/daily-updates/:id', async (req, res) => {
 
 router.delete('/shows/:id', async (req, res) => {
   try {
+    await syncLinkedDailyUpdate({
+      sourceType: 'SHOW',
+      sourceId: String(req.params.id),
+      enabled: false,
+      title: 'deleted',
+    });
     await prisma.show.delete({ where: { id: req.params.id } });
     return res.json({ ok: true });
   } catch {

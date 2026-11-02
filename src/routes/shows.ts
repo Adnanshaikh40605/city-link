@@ -16,6 +16,7 @@ router.get('/', async (req, res) => {
         ? { category: category as 'EVENTS' | 'PODCAST' | 'FILMS' | 'EDUCATION' }
         : {}),
     },
+    include: { collection: true },
     orderBy: [{ featured: 'desc' }, { publishedAt: 'desc' }],
   });
   return res.json({
@@ -24,6 +25,8 @@ router.get('/', async (req, res) => {
       title: row.title,
       description: row.description,
       category: row.category.toLowerCase(),
+      collectionId: row.collectionId,
+      series: row.collection?.title ?? '',
       videoSource: row.videoSource,
       youtubeId: row.youtubeVideoId,
       videoFileUrl: row.videoFileUrl,

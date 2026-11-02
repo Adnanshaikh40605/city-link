@@ -18,6 +18,9 @@ router.get('/', async (_req, res) => {
       youtubeId: row.youtubeVideoId,
       thumbnailUrl: row.thumbnail || row.imageUrl || '',
       featured: row.featured,
+      videoFileUrl: row.videoFileUrl,
+      sourceType: row.sourceType,
+      sourceId: row.sourceId,
       publishedAt: row.publishedAt.toISOString(),
     })),
   });

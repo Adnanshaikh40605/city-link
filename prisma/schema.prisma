@@ -106,6 +106,7 @@ model Match {
   youtubeVideoId String?
   videoFileUrl   String?
   featured       Boolean     @default(false)
+  dailyUpdate    Boolean     @default(false)
   published      Boolean     @default(true)
   createdAt      DateTime    @default(now())
   updatedAt      DateTime    @updatedAt
@@ -134,11 +135,14 @@ model News {
   id             String           @id @default(cuid())
   title          String
   contentType    MediaContentType @default(IMAGE)
+  videoSource    VideoSource      @default(YOUTUBE)
   youtubeVideoId String?
+  videoFileUrl   String?
   thumbnail      String           @default("")
   description    String           @default("")
   publishedAt    DateTime         @default(now())
   featured       Boolean          @default(false)
+  dailyUpdate    Boolean          @default(false)
   published      Boolean          @default(true)
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
@@ -173,6 +177,7 @@ model Show {
   views          Int          @default(0)
   youtubeViews   Int?
   featured       Boolean      @default(false)
+  dailyUpdate    Boolean      @default(false)
   published      Boolean      @default(false)
   publishedAt    DateTime     @default(now())
   createdAt      DateTime     @default(now())
@@ -207,11 +212,14 @@ model DailyUpdate {
   thumbnail      String           @default("")
   published      Boolean          @default(false)
   featured       Boolean          @default(false)
+  sourceType     String?
+  sourceId       String?
   publishedAt    DateTime         @default(now())
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
 
   @@index([published, publishedAt])
+  @@index([sourceType, sourceId])
 }
 
 model Broadcast {
