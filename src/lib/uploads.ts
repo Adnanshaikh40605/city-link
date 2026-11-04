@@ -57,12 +57,18 @@ export const videoUpload = multer({
 
 export const imageUpload = multer({
   storage,
-  limits: { fileSize: 5 * 1024 * 1024 },
+  limits: { fileSize: 12 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     const mime = (file.mimetype || '').toLowerCase();
     const ext = path.extname(file.originalname).toLowerCase();
     const okExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif'].includes(ext);
-    if (!allowed.has(mime) && !(mime === 'application/octet-stream' && okExt)) {
+    // Android galleries often send empty / octet-stream MIME — allow when extension is fine.
+    const okMime =
+      allowed.has(mime) ||
+      mime === '' ||
+      mime === 'application/octet-stream' ||
+      mime === 'image/*';
+    if (!okMime && !okExt) {
       cb(new Error('Only JPEG, PNG, WebP, GIF, or HEIC images are allowed.'));
       return;
     }

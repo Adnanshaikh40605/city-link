@@ -77,7 +77,11 @@ router.post(
   '/photo',
   requireAuth,
   (req, res, next) => {
-    imageUpload.single('file')(req, res, (err: unknown) => {
+    // Accept either "file" (app) or "photo" (common clients).
+    imageUpload.fields([
+      { name: 'file', maxCount: 1 },
+      { name: 'photo', maxCount: 1 },
+    ])(req, res, (err: unknown) => {
       if (err) {
         return res.status(400).json({
           error: err instanceof Error ? err.message : 'Photo upload failed.',
@@ -87,10 +91,14 @@ router.post(
     });
   },
   async (req: AuthedRequest, res) => {
-    if (!req.file) {
+    const files = req.files as
+      | { [field: string]: Express.Multer.File[] }
+      | undefined;
+    const uploaded = files?.file?.[0] || files?.photo?.[0] || req.file;
+    if (!uploaded) {
       return res.status(400).json({ error: 'Choose a photo file.' });
     }
-    const url = filePublicUrl(req, req.file.filename);
+    const url = filePublicUrl(req, uploaded.filename);
     const user = await prisma.user.update({
       where: { id: req.userId! },
       data: { profileImage: url },
