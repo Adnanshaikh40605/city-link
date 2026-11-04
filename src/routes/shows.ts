@@ -1,7 +1,19 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
+import { recordShowView, viewerKeyFrom } from '../lib/views.js';
 
 const router = Router();
+
+router.post('/:id/view', async (req, res) => {
+  const showId = String(req.params.id);
+  const show = await prisma.show.findUnique({ where: { id: showId } });
+  if (!show || !show.published) {
+    return res.status(404).json({ error: 'Video not found.' });
+  }
+  const viewerKey = viewerKeyFrom(req);
+  const views = await recordShowView(showId, viewerKey);
+  return res.json(views);
+});
 
 router.get('/', async (req, res) => {
   const category =

@@ -11,9 +11,12 @@ if (!fs.existsSync(UPLOAD_DIR)) {
 
 const allowed = new Set([
   'image/jpeg',
+  'image/jpg',
   'image/png',
   'image/webp',
   'image/gif',
+  'image/heic',
+  'image/heif',
 ]);
 
 const storage = multer.diskStorage({
@@ -56,8 +59,11 @@ export const imageUpload = multer({
   storage,
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (!allowed.has(file.mimetype)) {
-      cb(new Error('Only JPEG, PNG, WebP, or GIF images are allowed.'));
+    const mime = (file.mimetype || '').toLowerCase();
+    const ext = path.extname(file.originalname).toLowerCase();
+    const okExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.heic', '.heif'].includes(ext);
+    if (!allowed.has(mime) && !(mime === 'application/octet-stream' && okExt)) {
+      cb(new Error('Only JPEG, PNG, WebP, GIF, or HEIC images are allowed.'));
       return;
     }
     cb(null, true);

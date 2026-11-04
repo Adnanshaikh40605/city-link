@@ -58,12 +58,39 @@ model User {
   passwordHash String
   profileImage String?
   phone        String              @default("")
+  isPublic     Boolean             @default(true)
   role         UserRole            @default(USER)
   status       String              @default("active")
   createdAt    DateTime            @default(now())
   updatedAt    DateTime            @updatedAt
   watchHistory WatchHistory[]
   resetTokens  PasswordResetToken[]
+  contentLikes ContentLike[]
+  contentComments ContentComment[]
+}
+
+model ContentLike {
+  id          String   @id @default(cuid())
+  userId      String
+  contentType String
+  contentId   String
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, contentType, contentId])
+  @@index([contentType, contentId])
+}
+
+model ContentComment {
+  id          String   @id @default(cuid())
+  userId      String
+  contentType String
+  contentId   String
+  text        String
+  createdAt   DateTime @default(now())
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([contentType, contentId, createdAt])
 }
 
 model PasswordResetToken {

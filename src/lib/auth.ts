@@ -48,6 +48,7 @@ export function publicUser(user: User) {
     following: 0,
     profileImage: user.profileImage,
     photoUrl: user.profileImage,
+    isPublic: (user as { isPublic?: boolean }).isPublic !== false,
     role: user.role,
     status: user.status,
     createdAt: user.createdAt.toISOString(),
