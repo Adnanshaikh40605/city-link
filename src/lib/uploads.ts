@@ -3,7 +3,12 @@ import path from 'node:path';
 import multer from 'multer';
 import type { Request } from 'express';
 
-export const UPLOAD_DIR = path.resolve(process.cwd(), 'uploads');
+/** Prefer a mounted volume path in production (e.g. Railway volume at /data/uploads). */
+export const UPLOAD_DIR = path.resolve(
+  process.env.UPLOAD_DIR ||
+    process.env.RAILWAY_VOLUME_MOUNT_PATH ||
+    path.join(process.cwd(), 'uploads'),
+);
 
 if (!fs.existsSync(UPLOAD_DIR)) {
   fs.mkdirSync(UPLOAD_DIR, { recursive: true });

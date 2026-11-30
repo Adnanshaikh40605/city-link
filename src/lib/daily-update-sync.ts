@@ -1,7 +1,7 @@
 import { prisma } from './prisma.js';
 import { extractYoutubeId } from './youtube.js';
 
-type SourceKind = 'MATCH' | 'NEWS' | 'SHOW';
+type SourceKind = 'MATCH' | 'NEWS' | 'SHOW' | 'TOURNAMENT';
 
 type SyncInput = {
   sourceType: SourceKind;
@@ -23,10 +23,15 @@ export async function syncLinkedDailyUpdate(input: SyncInput) {
   });
 
   if (!input.enabled) {
-    if (existing) {
-      await prisma.dailyUpdate.delete({ where: { id: existing.id } });
+    // Soft-remove from Updates: keep the row so re-enabling preserves the same id.
+    // Does not delete the original tournament/match/news/show.
+    if (existing && existing.published) {
+      return prisma.dailyUpdate.update({
+        where: { id: existing.id },
+        data: { published: false },
+      });
     }
-    return null;
+    return existing;
   }
 
   const hasVideo = Boolean(

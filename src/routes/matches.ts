@@ -1,8 +1,18 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { serializeMatch, serializePhoto } from '../lib/serializers.js';
+import { recordMatchView, viewerKeyFrom } from '../lib/views.js';
 
 const router = Router();
+
+router.post('/:id/view', async (req, res) => {
+  const matchId = String(req.params.id);
+  const views = await recordMatchView(matchId, viewerKeyFrom(req));
+  if (!views) {
+    return res.status(404).json({ error: 'Match not found.' });
+  }
+  return res.json(views);
+});
 
 router.get('/', async (req, res) => {
   const status = typeof req.query.status === 'string' ? req.query.status.toUpperCase() : undefined;

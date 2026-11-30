@@ -22,6 +22,7 @@ export function serializeTournament(t: Tournament) {
     startDate: t.startDate.toISOString(),
     endDate: t.endDate.toISOString(),
     featured: t.featured,
+    dailyUpdate: t.dailyUpdate,
     published: t.published,
     status:
       t.endDate < new Date()
@@ -77,6 +78,7 @@ function serializeMatchInternal(
     featured: m.featured,
     dailyUpdate: m.dailyUpdate,
     published: m.published,
+    views: m.views,
     photos,
     createdAt: m.createdAt.toISOString(),
     updatedAt: m.updatedAt.toISOString(),
@@ -107,6 +109,7 @@ export function serializeNews(n: News) {
     featured: n.featured,
     dailyUpdate: n.dailyUpdate,
     published: n.published,
+    views: n.views,
     status: n.published ? 'published' : 'unpublished',
     createdAt: n.createdAt.toISOString(),
     updatedAt: n.updatedAt.toISOString(),

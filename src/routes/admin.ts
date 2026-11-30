@@ -15,9 +15,10 @@ import {
   requireAdmin,
   type AuthedRequest,
 } from '../middleware/auth.js';
-import { filePublicUrl, imageUpload, videoUpload } from '../lib/uploads.js';
+import { filePublicUrl, imageUpload, videoUpload, UPLOAD_DIR } from '../lib/uploads.js';
 import { extractYoutubeId } from '../lib/youtube.js';
 import { syncLinkedDailyUpdate } from '../lib/daily-update-sync.js';
+import { recordAdminAudit } from '../lib/audit.js';
 
 /**
  * Phase 3 Admin APIs - all routes require an active ADMIN role.
@@ -63,6 +64,179 @@ router.get('/dashboard', async (_req, res) => {
       publishedNews,
       users: totalUsers,
     },
+  });
+});
+
+router.get('/analytics', async (req, res) => {
+  const now = new Date();
+  const range =
+    typeof req.query.range === 'string' ? req.query.range.trim().toLowerCase() : '30d';
+  const customFrom =
+    typeof req.query.from === 'string' ? Date.parse(req.query.from) : NaN;
+  const customTo =
+    typeof req.query.to === 'string' ? Date.parse(req.query.to) : NaN;
+
+  let from: Date;
+  let to: Date = now;
+  if (range === 'today') {
+    from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  } else if (range === '7d') {
+    from = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  } else if (range === '28d') {
+    from = new Date(now.getTime() - 28 * 24 * 60 * 60 * 1000);
+  } else if (
+    range === 'custom' &&
+    Number.isFinite(customFrom) &&
+    Number.isFinite(customTo)
+  ) {
+    from = new Date(customFrom);
+    to = new Date(customTo);
+  } else {
+    from = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  }
+
+  const day1 = new Date(now.getTime() - 1 * 24 * 60 * 60 * 1000);
+  const day7 = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000);
+  const day30 = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+
+  const category =
+    typeof req.query.category === 'string' && req.query.category.trim()
+      ? req.query.category.trim().toUpperCase()
+      : undefined;
+
+  const [
+    totalUsers,
+    users7,
+    users30,
+    showViewsAgg,
+    adAgg,
+    dailyUpdatesPublished,
+    publishedShows,
+    publishedNews,
+    dauRows,
+    wauRows,
+    mauRows,
+    eventGroups,
+    rangeEvents,
+  ] = await Promise.all([
+    prisma.user.count(),
+    prisma.user.count({ where: { createdAt: { gte: day7 } } }),
+    prisma.user.count({ where: { createdAt: { gte: day30 } } }),
+    prisma.show.aggregate({ _sum: { views: true } }),
+    prisma.advertisement.aggregate({
+      _sum: { impressions: true, clicks: true },
+    }),
+    prisma.dailyUpdate.count({ where: { published: true } }),
+    prisma.show.count({ where: { published: true } }),
+    prisma.news.count({ where: { published: true } }),
+    prisma.analyticsEvent.findMany({
+      where: { createdAt: { gte: day1 }, userId: { not: null } },
+      distinct: ['userId'],
+      select: { userId: true },
+    }),
+    prisma.analyticsEvent.findMany({
+      where: { createdAt: { gte: day7 }, userId: { not: null } },
+      distinct: ['userId'],
+      select: { userId: true },
+    }),
+    prisma.analyticsEvent.findMany({
+      where: { createdAt: { gte: day30 }, userId: { not: null } },
+      distinct: ['userId'],
+      select: { userId: true },
+    }),
+    prisma.analyticsEvent.groupBy({
+      by: ['name'],
+      where: { createdAt: { gte: from, lte: to } },
+      _count: { _all: true },
+      orderBy: { _count: { name: 'desc' } },
+      take: 30,
+    }),
+    prisma.analyticsEvent.count({
+      where: { createdAt: { gte: from, lte: to } },
+    }),
+  ]);
+
+  const topShows = await prisma.show.findMany({
+    where: {
+      published: true,
+      ...(category ? { category: category as never } : {}),
+    },
+    orderBy: { views: 'desc' },
+    take: 10,
+    select: {
+      id: true,
+      title: true,
+      category: true,
+      views: true,
+      youtubeViews: true,
+    },
+  });
+
+  const impressions = adAgg._sum.impressions ?? 0;
+  const clicks = adAgg._sum.clicks ?? 0;
+  const eventMap = Object.fromEntries(
+    eventGroups.map((row) => [row.name, row._count._all]),
+  );
+
+  return res.json({
+    generatedAt: now.toISOString(),
+    timezone: 'UTC',
+    reportingDelay: 'Near real-time for API events; Firebase/GA4 not connected.',
+    source: 'city-link-api database + AnalyticsEvent table (not Firebase/GA4)',
+    range: {
+      key: range === 'custom' ? 'custom' : range === 'today' || range === '7d' || range === '28d' ? range : '30d',
+      from: from.toISOString(),
+      to: to.toISOString(),
+    },
+    geography: {
+      available: false,
+      note:
+        'Country/state/city aggregates are unavailable. Precise device location is not collected for analytics.',
+    },
+    definitions: {
+      registeredUsers: 'All User rows in the database.',
+      newRegistrations7d: 'Users with createdAt in the last 7 days.',
+      newRegistrations30d: 'Users with createdAt in the last 30 days.',
+      dau: 'Distinct authenticated userIds with any AnalyticsEvent in the last 24 hours.',
+      wau: 'Distinct authenticated userIds with any AnalyticsEvent in the last 7 days.',
+      mau: 'Distinct authenticated userIds with any AnalyticsEvent in the last 30 days.',
+      contentViews: 'Sum of Show.views (in-app recorded starts). YouTube counts shown separately when present.',
+      adCtr: 'clicks / impressions when impressions > 0.',
+      sessions: 'Approximate distinct sessionId values in the selected range when present on events.',
+    },
+    totals: {
+      registeredUsers: totalUsers,
+      newRegistrations7d: users7,
+      newRegistrations30d: users30,
+      dau: dauRows.length,
+      wau: wauRows.length,
+      mau: mauRows.length,
+      eventsInRange: rangeEvents,
+      contentViews: showViewsAgg._sum.views ?? 0,
+      publishedShows,
+      publishedNews,
+      publishedDailyUpdates: dailyUpdatesPublished,
+      adImpressions: impressions,
+      adClicks: clicks,
+      adCtr: impressions > 0 ? Number(((clicks / impressions) * 100).toFixed(2)) : 0,
+      videoStarts: eventMap.video_start ?? 0,
+      dailyUpdateOpens: eventMap.daily_update_open ?? 0,
+      shares: eventMap.share ?? 0,
+      appOpens: eventMap.app_open ?? 0,
+      logins: eventMap.login ?? 0,
+      signUps: eventMap.sign_up ?? 0,
+    },
+    events: eventGroups.map((row) => ({
+      name: row.name,
+      count: row._count._all,
+    })),
+    topContent: topShows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      category: row.category,
+      views: row.views,
+      youtubeViews: row.youtubeViews,
+    })),
   });
 });
 
@@ -128,7 +302,7 @@ router.get('/tournaments/:id', async (req, res) => {
   });
 });
 
-router.post('/tournaments', async (req, res) => {
+router.post('/tournaments', async (req: AuthedRequest, res) => {
   const schema = z.object({
     name: z.string().min(2),
     description: z.string().optional().default(''),
@@ -136,6 +310,7 @@ router.post('/tournaments', async (req, res) => {
     startDate: z.string().datetime(),
     endDate: z.string().datetime(),
     featured: z.boolean().optional().default(false),
+    dailyUpdate: z.boolean().optional().default(false),
     published: z.boolean().optional().default(true),
   });
   const parsed = schema.safeParse(req.body);
@@ -149,10 +324,28 @@ router.post('/tournaments', async (req, res) => {
       endDate: new Date(parsed.data.endDate),
     },
   });
+  await syncLinkedDailyUpdate({
+    sourceType: 'TOURNAMENT',
+    sourceId: t.id,
+    enabled: t.dailyUpdate && t.published,
+    title: t.name,
+    description: t.description,
+    thumbnail: t.thumbnail,
+    contentType: 'IMAGE',
+    published: t.published,
+  });
+  await recordAdminAudit({
+    actorId: req.userId!,
+    action: 'create',
+    entityType: 'tournament',
+    entityId: t.id,
+    summary: `Created tournament "${t.name}"`,
+    meta: { dailyUpdate: t.dailyUpdate, published: t.published },
+  });
   return res.status(201).json({ tournament: serializeTournament(t) });
 });
 
-router.patch('/tournaments/:id', async (req, res) => {
+router.patch('/tournaments/:id', async (req: AuthedRequest, res) => {
   const schema = z.object({
     name: z.string().min(2).optional(),
     description: z.string().optional(),
@@ -160,6 +353,7 @@ router.patch('/tournaments/:id', async (req, res) => {
     startDate: z.string().datetime().optional(),
     endDate: z.string().datetime().optional(),
     featured: z.boolean().optional(),
+    dailyUpdate: z.boolean().optional(),
     published: z.boolean().optional(),
   });
   const parsed = schema.safeParse(req.body);
@@ -177,15 +371,52 @@ router.patch('/tournaments/:id', async (req, res) => {
         endDate: parsed.data.endDate ? new Date(parsed.data.endDate) : undefined,
       },
     });
+    await syncLinkedDailyUpdate({
+      sourceType: 'TOURNAMENT',
+      sourceId: t.id,
+      enabled: t.dailyUpdate && t.published,
+      title: t.name,
+      description: t.description,
+      thumbnail: t.thumbnail,
+      contentType: 'IMAGE',
+      published: t.published,
+    });
+    await recordAdminAudit({
+      actorId: req.userId!,
+      action:
+        parsed.data.published === false
+          ? 'unpublish'
+          : parsed.data.dailyUpdate === false
+            ? 'remove_from_updates'
+            : 'edit',
+      entityType: 'tournament',
+      entityId: t.id,
+      summary: `Updated tournament "${t.name}"`,
+      meta: { fields: Object.keys(parsed.data) },
+    });
     return res.json({ tournament: serializeTournament(t) });
   } catch {
     return res.status(404).json({ error: 'Tournament not found.' });
   }
 });
 
-router.delete('/tournaments/:id', async (req, res) => {
+router.delete('/tournaments/:id', async (req: AuthedRequest, res) => {
   try {
-    await prisma.tournament.delete({ where: { id: req.params.id } });
+    const id = String(req.params.id);
+    await syncLinkedDailyUpdate({
+      sourceType: 'TOURNAMENT',
+      sourceId: id,
+      enabled: false,
+      title: '',
+    });
+    await prisma.tournament.delete({ where: { id } });
+    await recordAdminAudit({
+      actorId: req.userId!,
+      action: 'delete',
+      entityType: 'tournament',
+      entityId: id,
+      summary: 'Deleted tournament',
+    });
     return res.json({ ok: true });
   } catch {
     return res.status(404).json({ error: 'Tournament not found.' });
@@ -630,6 +861,39 @@ router.delete('/news/:id', async (req, res) => {
 
 // ??? Users ???????????????????????????????????????????????????????????????????
 
+function adminUserSummary(user: {
+  id: string;
+  name: string;
+  nickname: string | null;
+  username: string | null;
+  bio: string;
+  profileImage: string | null;
+  isPublic: boolean;
+  role: string;
+  status: string;
+  createdAt: Date;
+  updatedAt: Date;
+  _count?: { followers: number; following: number };
+}) {
+  return {
+    id: user.id,
+    name: user.name,
+    nickname: user.nickname || user.name,
+    displayName: user.nickname || user.name,
+    username: user.username,
+    bio: user.bio,
+    profileImage: user.profileImage,
+    photoUrl: user.profileImage,
+    isPublic: user.isPublic !== false,
+    role: user.role,
+    status: user.status,
+    followers: user._count?.followers ?? 0,
+    following: user._count?.following ?? 0,
+    createdAt: user.createdAt.toISOString(),
+    updatedAt: user.updatedAt.toISOString(),
+  };
+}
+
 router.get('/users', async (req, res) => {
   const { page, limit, skip } = parsePageLimit(req.query as Record<string, unknown>);
   const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
@@ -652,6 +916,8 @@ router.get('/users', async (req, res) => {
             { name: { contains: q, mode: 'insensitive' } },
             { nickname: { contains: q, mode: 'insensitive' } },
             { username: { contains: q, mode: 'insensitive' } },
+            // Admin-only lookup by email/phone is allowed for support, but
+            // responses never include those fields.
             { email: { contains: q, mode: 'insensitive' } },
             { phone: { contains: q, mode: 'insensitive' } },
           ],
@@ -666,25 +932,91 @@ router.get('/users', async (req, res) => {
       orderBy: { createdAt: 'desc' },
       skip,
       take: limit,
+      include: {
+        _count: { select: { followers: true, following: true } },
+      },
     }),
   ]);
 
   return res.json({
-    data: rows.map(publicUser),
+    data: rows.map(adminUserSummary),
     ...pageMeta(total, page, limit),
   });
 });
 
 router.get('/users/:id', async (req, res) => {
-  const user = await prisma.user.findUnique({ where: { id: req.params.id } });
+  const user = await prisma.user.findUnique({
+    where: { id: req.params.id },
+    include: {
+      _count: { select: { followers: true, following: true } },
+    },
+  });
   if (!user) return res.status(404).json({ error: 'User not found.' });
   const watchCount = await prisma.watchHistory.count({
     where: { userId: user.id },
   });
   return res.json({
     user: {
-      ...publicUser(user),
+      ...adminUserSummary(user),
       watchHistoryCount: watchCount,
+    },
+  });
+});
+
+/** Diagnose why a user may be missing from app search / profile navigation. */
+router.get('/users/:id/diagnostics', async (req, res) => {
+  const user = await prisma.user.findUnique({
+    where: { id: String(req.params.id) },
+    select: {
+      id: true,
+      name: true,
+      nickname: true,
+      username: true,
+      status: true,
+      isPublic: true,
+      role: true,
+      createdAt: true,
+      profileImage: true,
+    },
+  });
+  if (!user) {
+    return res.status(404).json({
+      error: 'User not found.',
+      reason: 'missing',
+      diagnostics: {
+        inDatabase: false,
+        searchableInApp: false,
+        profileReachable: false,
+        notes: ['No User row exists for this id.'],
+      },
+    });
+  }
+
+  const notes: string[] = [];
+  const active = user.status === 'active';
+  if (!active) notes.push(`Account status is "${user.status}" — app search only returns active users.`);
+  if (!user.username) notes.push('Username is empty — exact @handle search will not match.');
+  if (!user.isPublic) notes.push('Profile is private — other users may be blocked from viewing details.');
+  if (!user.profileImage) notes.push('No profile photo uploaded — app shows default avatar.');
+  if (active) notes.push('Active accounts are included in GET /users/search for username/name/nickname.');
+
+  return res.json({
+    user: {
+      id: user.id,
+      name: user.name,
+      nickname: user.nickname || user.name,
+      username: user.username,
+      status: user.status,
+      isPublic: user.isPublic,
+      role: user.role,
+      createdAt: user.createdAt.toISOString(),
+      hasPhoto: Boolean(user.profileImage),
+    },
+    diagnostics: {
+      inDatabase: true,
+      searchableInApp: active,
+      profileReachable: active,
+      notes,
     },
   });
 });
@@ -719,7 +1051,56 @@ router.patch('/users/:id', async (req: AuthedRequest, res) => {
     where: { id: existing.id },
     data: parsed.data,
   });
-  return res.json({ user: publicUser(user) });
+  await recordAdminAudit({
+    actorId: req.userId!,
+    action: parsed.data.status
+      ? parsed.data.status === 'disabled'
+        ? 'suspend'
+        : 'restore'
+      : 'edit',
+    entityType: 'user',
+    entityId: user.id,
+    summary: `Updated user ${user.username || user.id}`,
+    meta: { fields: Object.keys(parsed.data) },
+  });
+  return res.json({
+    user: adminUserSummary({
+      ...user,
+      _count: { followers: 0, following: 0 },
+    }),
+  });
+});
+
+router.get('/audit-logs', async (req, res) => {
+  const { page, limit, skip } = parsePageLimit(req.query as Record<string, unknown>);
+  const [total, rows] = await Promise.all([
+    prisma.adminAuditLog.count(),
+    prisma.adminAuditLog.findMany({
+      orderBy: { createdAt: 'desc' },
+      skip,
+      take: limit,
+    }),
+  ]);
+  return res.json({
+    data: rows.map((row) => ({
+      id: row.id,
+      actorId: row.actorId,
+      action: row.action,
+      entityType: row.entityType,
+      entityId: row.entityId,
+      summary: row.summary,
+      createdAt: row.createdAt.toISOString(),
+    })),
+    ...pageMeta(total, page, limit),
+  });
+});
+
+router.get('/storage', async (_req, res) => {
+  return res.json({
+    uploadDir: UPLOAD_DIR,
+    note:
+      'Set UPLOAD_DIR to a mounted volume (e.g. /data/uploads on Railway) so media survives redeploys. Database backups: scripts/backup-db.sh',
+  });
 });
 
 // ??? Uploads ?????????????????????????????????????????????????????????????????
@@ -1008,6 +1389,11 @@ const dailyUpdateBody = z.object({
   thumbnail: z.string().optional().default(''),
   published: z.boolean().optional().default(false),
   featured: z.boolean().optional().default(false),
+  sourceType: z
+    .enum(['MATCH', 'NEWS', 'SHOW', 'TOURNAMENT', 'PODCAST', 'FILMS', 'EVENTS', 'EDUCATION'])
+    .nullable()
+    .optional(),
+  sourceId: z.string().trim().min(1).nullable().optional(),
 });
 
 function serializeDailyUpdate(row: {
@@ -1057,7 +1443,7 @@ router.get('/daily-updates', async (_req, res) => {
   return res.json({ data: rows.map(serializeDailyUpdate) });
 });
 
-router.post('/daily-updates', async (req, res) => {
+router.post('/daily-updates', async (req: AuthedRequest, res) => {
   const parsed = dailyUpdateBody.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid daily update.' });
@@ -1068,10 +1454,17 @@ router.post('/daily-updates', async (req, res) => {
       youtubeVideoId: extractYoutubeId(parsed.data.youtubeVideoId),
     },
   });
+  await recordAdminAudit({
+    actorId: req.userId!,
+    action: 'create',
+    entityType: 'dailyUpdate',
+    entityId: row.id,
+    summary: `Created daily update "${row.title}"`,
+  });
   return res.status(201).json({ dailyUpdate: serializeDailyUpdate(row) });
 });
 
-router.patch('/daily-updates/:id', async (req, res) => {
+router.patch('/daily-updates/:id', async (req: AuthedRequest, res) => {
   const parsed = z
     .object({
       title: z.string().trim().min(2).max(140).optional(),
@@ -1084,6 +1477,20 @@ router.patch('/daily-updates/:id', async (req, res) => {
       thumbnail: z.string().optional(),
       published: z.boolean().optional(),
       featured: z.boolean().optional(),
+      sourceType: z
+        .enum([
+          'MATCH',
+          'NEWS',
+          'SHOW',
+          'TOURNAMENT',
+          'PODCAST',
+          'FILMS',
+          'EVENTS',
+          'EDUCATION',
+        ])
+        .nullable()
+        .optional(),
+      sourceId: z.string().trim().min(1).nullable().optional(),
     })
     .safeParse(req.body);
   if (!parsed.success) {
@@ -1100,15 +1507,37 @@ router.patch('/daily-updates/:id', async (req, res) => {
             : extractYoutubeId(parsed.data.youtubeVideoId),
       },
     });
+    const action =
+      parsed.data.published === false
+        ? 'unpublish'
+        : parsed.data.published === true
+          ? 'publish'
+          : 'edit';
+    await recordAdminAudit({
+      actorId: req.userId!,
+      action,
+      entityType: 'dailyUpdate',
+      entityId: row.id,
+      summary: `Updated daily update "${row.title}"`,
+      meta: { fields: Object.keys(parsed.data) },
+    });
     return res.json({ dailyUpdate: serializeDailyUpdate(row) });
   } catch {
     return res.status(404).json({ error: 'Daily update not found.' });
   }
 });
 
-router.delete('/daily-updates/:id', async (req, res) => {
+router.delete('/daily-updates/:id', async (req: AuthedRequest, res) => {
   try {
-    await prisma.dailyUpdate.delete({ where: { id: req.params.id } });
+    const id = String(req.params.id);
+    await prisma.dailyUpdate.delete({ where: { id } });
+    await recordAdminAudit({
+      actorId: req.userId!,
+      action: 'delete',
+      entityType: 'dailyUpdate',
+      entityId: id,
+      summary: 'Deleted daily update',
+    });
     return res.json({ ok: true });
   } catch {
     return res.status(404).json({ error: 'Daily update not found.' });
@@ -1207,6 +1636,43 @@ router.post('/broadcasts', async (req, res) => {
       pushStatus: row.pushStatus,
     },
   });
+});
+
+router.patch('/broadcasts/:id', async (req, res) => {
+  const schema = z.object({
+    title: z.string().min(2).optional(),
+    message: z.string().min(2).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'Invalid update payload.' });
+  }
+  if (!parsed.data.title && !parsed.data.message) {
+    return res.status(400).json({ error: 'Provide a title or message to update.' });
+  }
+  try {
+    const row = await prisma.broadcast.update({
+      where: { id: req.params.id },
+      data: {
+        ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
+        ...(parsed.data.message !== undefined
+          ? { message: parsed.data.message }
+          : {}),
+      },
+    });
+    return res.json({
+      broadcast: {
+        id: row.id,
+        title: row.title,
+        message: row.message,
+        published: row.published,
+        publishedAt: row.publishedAt.toISOString(),
+        pushStatus: row.pushStatus,
+      },
+    });
+  } catch {
+    return res.status(404).json({ error: 'Update not found.' });
+  }
 });
 
 router.delete('/broadcasts/:id', async (req, res) => {

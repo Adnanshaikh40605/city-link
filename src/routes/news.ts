@@ -1,8 +1,18 @@
 import { Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { serializeNews } from '../lib/serializers.js';
+import { recordNewsView, viewerKeyFrom } from '../lib/views.js';
 
 const router = Router();
+
+router.post('/:id/view', async (req, res) => {
+  const newsId = String(req.params.id);
+  const views = await recordNewsView(newsId, viewerKeyFrom(req));
+  if (!views) {
+    return res.status(404).json({ error: 'News item not found.' });
+  }
+  return res.json(views);
+});
 
 router.get('/', async (req, res) => {
   const page = Math.max(1, Number(req.query.page) || 1);

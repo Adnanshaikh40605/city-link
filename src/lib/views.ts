@@ -72,3 +72,62 @@ export async function recordShowView(showId: string, viewerKey: string) {
     youtubeVideoId: show.youtubeVideoId,
   });
 }
+
+type ContentViewKind = 'NEWS' | 'MATCH';
+
+async function recordContentView(
+  contentType: ContentViewKind,
+  contentId: string,
+  viewerKey: string,
+) {
+  const since = new Date(Date.now() - VIEW_WINDOW_MS);
+  const recent = await prisma.contentView.findFirst({
+    where: {
+      contentType,
+      contentId,
+      viewerKey,
+      createdAt: { gte: since },
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (!recent) {
+    await prisma.contentView.create({
+      data: { contentType, contentId, viewerKey },
+    });
+    return true;
+  }
+  return false;
+}
+
+export async function recordNewsView(newsId: string, viewerKey: string) {
+  const item = await prisma.news.findFirst({
+    where: { id: newsId, published: true },
+  });
+  if (!item) return null;
+
+  const shouldIncrement = await recordContentView('NEWS', newsId, viewerKey);
+  if (!shouldIncrement) return { views: item.views };
+
+  const updated = await prisma.news.update({
+    where: { id: newsId },
+    data: { views: { increment: 1 } },
+  });
+  return { views: updated.views };
+}
+
+export async function recordMatchView(matchId: string, viewerKey: string) {
+  const item = await prisma.match.findFirst({
+    where: { id: matchId, published: true },
+  });
+  if (!item) return null;
+
+  const shouldIncrement = await recordContentView('MATCH', matchId, viewerKey);
+  if (!shouldIncrement) return { views: item.views };
+
+  const updated = await prisma.match.update({
+    where: { id: matchId },
+    data: { views: { increment: 1 } },
+  });
+  return { views: updated.views };
+}

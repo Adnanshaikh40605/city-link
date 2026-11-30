@@ -130,38 +130,57 @@ router.post('/password-recovery', async (req, res) => {
   // Always return success to avoid email enumeration.
   const base = {
     message:
-      'If an account exists for that email, password recovery instructions were sent.',
+      'If an account exists for that email, a recovery code was sent.',
   };
 
-  if (!user) {
+  if (!user || user.status !== 'active') {
     return res.json(base);
   }
 
-  const rawToken = crypto.randomBytes(32).toString('hex');
-  const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
+  const since = new Date(Date.now() - 15 * 60 * 1000);
+  const recentUnused = await prisma.passwordResetToken.count({
+    where: {
+      userId: user.id,
+      usedAt: null,
+      createdAt: { gte: since },
+    },
+  });
+  if (recentUnused > 3) {
+    // Same success shape as unknown emails to avoid account enumeration.
+    return res.json(base);
+  }
+
+  const resetCode = String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
+  const tokenHash = crypto.createHash('sha256').update(resetCode).digest('hex');
   await prisma.passwordResetToken.create({
     data: {
       userId: user.id,
       tokenHash,
-      expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      expiresAt: new Date(Date.now() + 15 * 60 * 1000),
     },
   });
 
   const payload: Record<string, unknown> = { ...base };
   if (process.env.EXPOSE_RESET_TOKEN === 'true') {
-    payload.resetToken = rawToken;
+    payload.resetCode = resetCode;
     payload.devNote =
-      'EXPOSE_RESET_TOKEN=true - use this token with POST /auth/password-reset. Configure email in production.';
+      'EXPOSE_RESET_TOKEN=true - use this code with POST /auth/password-reset. Configure email in production.';
   }
   return res.json(payload);
 });
 
 router.post('/password-reset', async (req, res) => {
-  const schema = z.object({
-    token: z.string().min(10),
-    password: z.string().min(6).max(128),
-    confirmPassword: z.string().min(6).max(128),
-  });
+  const schema = z
+    .object({
+      email: emailSchema,
+      code: z.string().regex(/^\d{6}$/).optional(),
+      token: z.string().regex(/^\d{6}$/).optional(),
+      password: z.string().min(6).max(128),
+      confirmPassword: z.string().min(6).max(128),
+    })
+    .refine((d) => Boolean(d.code || d.token), {
+      message: 'Code is required.',
+    });
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid reset request.' });
@@ -170,29 +189,44 @@ router.post('/password-reset', async (req, res) => {
     return res.status(400).json({ error: 'Passwords do not match.' });
   }
 
-  const tokenHash = crypto
-    .createHash('sha256')
-    .update(parsed.data.token)
-    .digest('hex');
+  const code = parsed.data.code || parsed.data.token!;
+  const user = await prisma.user.findUnique({
+    where: { email: parsed.data.email.toLowerCase() },
+  });
+  if (!user || user.status !== 'active') {
+    return res.status(400).json({ error: 'Reset code is invalid or expired.' });
+  }
+
+  const tokenHash = crypto.createHash('sha256').update(code).digest('hex');
   const record = await prisma.passwordResetToken.findFirst({
     where: {
+      userId: user.id,
       tokenHash,
       usedAt: null,
       expiresAt: { gt: new Date() },
     },
   });
   if (!record) {
-    return res.status(400).json({ error: 'Reset link is invalid or expired.' });
+    return res.status(400).json({ error: 'Reset code is invalid or expired.' });
   }
 
+  const now = new Date();
   await prisma.$transaction([
     prisma.user.update({
-      where: { id: record.userId },
+      where: { id: user.id },
       data: { passwordHash: await hashPassword(parsed.data.password) },
     }),
     prisma.passwordResetToken.update({
       where: { id: record.id },
-      data: { usedAt: new Date() },
+      data: { usedAt: now },
+    }),
+    prisma.passwordResetToken.updateMany({
+      where: {
+        userId: user.id,
+        usedAt: null,
+        id: { not: record.id },
+      },
+      data: { usedAt: now },
     }),
   ]);
 

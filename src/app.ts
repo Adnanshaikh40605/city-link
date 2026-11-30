@@ -12,8 +12,11 @@ import adminRoutes from './routes/admin.js';
 import showsRoutes from './routes/shows.js';
 import dailyUpdateRoutes from './routes/daily-updates.js';
 import socialRoutes from './routes/social.js';
+import socialGraphRoutes from './routes/social-graph.js';
 import usersRoutes from './routes/users.js';
+import analyticsRoutes from './routes/analytics.js';
 import { pollsPublicRouter, pollsAdminRouter } from './routes/polls.js';
+import { adsPublicRouter, adsAdminRouter } from './routes/ads.js';
 import { requireAdmin, requireAuth } from './middleware/auth.js';
 import { UPLOAD_DIR } from './lib/uploads.js';
 
@@ -37,10 +40,14 @@ export function createApp() {
   app.use('/watch-history', watchHistoryRoutes);
   app.use('/shows', showsRoutes);
   app.use('/daily-updates', dailyUpdateRoutes);
+  app.use('/social', socialGraphRoutes);
   app.use('/social', socialRoutes);
   app.use('/users', usersRoutes);
+  app.use('/analytics', analyticsRoutes);
   app.use('/polls', pollsPublicRouter);
   app.use('/admin/polls', requireAuth, requireAdmin, pollsAdminRouter);
+  app.use('/ads', adsPublicRouter);
+  app.use('/admin/ads', requireAuth, requireAdmin, adsAdminRouter);
   app.use('/admin', adminRoutes);
 
   app.use(
