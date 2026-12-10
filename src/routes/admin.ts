@@ -283,7 +283,7 @@ router.get('/tournaments', async (req, res) => {
 
 router.get('/tournaments/:id', async (req, res) => {
   const t = await prisma.tournament.findUnique({
-    where: { id: req.params.id },
+    where: { id: String(req.params.id) },
     include: {
       matches: {
         orderBy: { startAt: 'desc' },
@@ -362,7 +362,7 @@ router.patch('/tournaments/:id', async (req: AuthedRequest, res) => {
   }
   try {
     const t = await prisma.tournament.update({
-      where: { id: req.params.id },
+      where: { id: String(req.params.id) },
       data: {
         ...parsed.data,
         startDate: parsed.data.startDate
@@ -479,7 +479,7 @@ router.get('/matches', async (req, res) => {
 
 router.get('/matches/:id', async (req, res) => {
   const m = await prisma.match.findUnique({
-    where: { id: req.params.id },
+    where: { id: String(req.params.id) },
     include: { tournament: true, photos: { orderBy: { sortOrder: 'asc' } } },
   });
   if (!m) return res.status(404).json({ error: 'Match not found.' });
@@ -572,7 +572,7 @@ router.patch('/matches/:id', async (req, res) => {
   }
   try {
     const m = await prisma.match.update({
-      where: { id: req.params.id },
+      where: { id: String(req.params.id) },
       data: {
         ...parsed.data,
         youtubeVideoId:
@@ -612,7 +612,7 @@ router.delete('/matches/:id', async (req, res) => {
     title: 'deleted',
   }).catch(() => undefined);
   try {
-    await prisma.match.delete({ where: { id: req.params.id } });
+    await prisma.match.delete({ where: { id: String(req.params.id) } });
     return res.json({ ok: true });
   } catch {
     return res.status(404).json({ error: 'Match not found.' });
@@ -666,7 +666,7 @@ router.post('/matches/:id/photos', async (req, res) => {
   if (!parsed.success) {
     return res.status(400).json({ error: 'Invalid photo payload.' });
   }
-  const match = await prisma.match.findUnique({ where: { id: req.params.id } });
+  const match = await prisma.match.findUnique({ where: { id: String(req.params.id) } });
   if (!match) {
     return res.status(404).json({ error: 'Match not found.' });
   }
@@ -689,7 +689,7 @@ router.patch('/photos/:id', async (req, res) => {
   }
   try {
     const photo = await prisma.photo.update({
-      where: { id: req.params.id },
+      where: { id: String(req.params.id) },
       data: parsed.data,
     });
     return res.json({ photo: serializePhoto(photo) });
@@ -700,7 +700,7 @@ router.patch('/photos/:id', async (req, res) => {
 
 router.delete('/photos/:id', async (req, res) => {
   try {
-    await prisma.photo.delete({ where: { id: req.params.id } });
+    await prisma.photo.delete({ where: { id: String(req.params.id) } });
     return res.json({ ok: true });
   } catch {
     return res.status(404).json({ error: 'Photo not found.' });
@@ -745,7 +745,7 @@ router.get('/news', async (req, res) => {
 });
 
 router.get('/news/:id', async (req, res) => {
-  const item = await prisma.news.findUnique({ where: { id: req.params.id } });
+  const item = await prisma.news.findUnique({ where: { id: String(req.params.id) } });
   if (!item) return res.status(404).json({ error: 'News not found.' });
   return res.json({ news: serializeNews(item) });
 });
@@ -813,7 +813,7 @@ router.patch('/news/:id', async (req, res) => {
   }
   try {
     const item = await prisma.news.update({
-      where: { id: req.params.id },
+      where: { id: String(req.params.id) },
       data: {
         ...parsed.data,
         youtubeVideoId:
@@ -848,11 +848,11 @@ router.delete('/news/:id', async (req, res) => {
   try {
     await syncLinkedDailyUpdate({
       sourceType: 'NEWS',
-      sourceId: req.params.id,
+      sourceId: String(req.params.id),
       enabled: false,
       title: 'deleted',
     });
-    await prisma.news.delete({ where: { id: req.params.id } });
+    await prisma.news.delete({ where: { id: String(req.params.id) } });
     return res.json({ ok: true });
   } catch {
     return res.status(404).json({ error: 'News not found.' });
@@ -946,7 +946,7 @@ router.get('/users', async (req, res) => {
 
 router.get('/users/:id', async (req, res) => {
   const user = await prisma.user.findUnique({
-    where: { id: req.params.id },
+    where: { id: String(req.params.id) },
     include: {
       _count: { select: { followers: true, following: true } },
     },
@@ -1253,7 +1253,7 @@ router.patch('/shows/:id', async (req, res) => {
   }
   try {
     const row = await prisma.show.update({
-      where: { id: req.params.id },
+      where: { id: String(req.params.id) },
       data: {
         ...parsed.data,
         youtubeVideoId:
@@ -1360,7 +1360,7 @@ router.patch('/collections/:id', async (req, res) => {
   }
   try {
     const row = await prisma.collection.update({
-      where: { id: req.params.id },
+      where: { id: String(req.params.id) },
       data: parsed.data,
     });
     return res.json({ collection: serializeCollection(row) });
@@ -1371,7 +1371,7 @@ router.patch('/collections/:id', async (req, res) => {
 
 router.delete('/collections/:id', async (req, res) => {
   try {
-    await prisma.collection.delete({ where: { id: req.params.id } });
+    await prisma.collection.delete({ where: { id: String(req.params.id) } });
     return res.json({ ok: true });
   } catch {
     return res.status(404).json({ error: 'Collection not found.' });
@@ -1498,7 +1498,7 @@ router.patch('/daily-updates/:id', async (req: AuthedRequest, res) => {
   }
   try {
     const row = await prisma.dailyUpdate.update({
-      where: { id: req.params.id },
+      where: { id: String(req.params.id) },
       data: {
         ...parsed.data,
         youtubeVideoId:
@@ -1552,7 +1552,7 @@ router.delete('/shows/:id', async (req, res) => {
       enabled: false,
       title: 'deleted',
     });
-    await prisma.show.delete({ where: { id: req.params.id } });
+    await prisma.show.delete({ where: { id: String(req.params.id) } });
     return res.json({ ok: true });
   } catch {
     return res.status(404).json({ error: 'Video not found.' });
@@ -1652,7 +1652,7 @@ router.patch('/broadcasts/:id', async (req, res) => {
   }
   try {
     const row = await prisma.broadcast.update({
-      where: { id: req.params.id },
+      where: { id: String(req.params.id) },
       data: {
         ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
         ...(parsed.data.message !== undefined
@@ -1677,7 +1677,7 @@ router.patch('/broadcasts/:id', async (req, res) => {
 
 router.delete('/broadcasts/:id', async (req, res) => {
   try {
-    await prisma.broadcast.delete({ where: { id: req.params.id } });
+    await prisma.broadcast.delete({ where: { id: String(req.params.id) } });
     return res.json({ ok: true });
   } catch {
     return res.status(404).json({ error: 'Update not found.' });
