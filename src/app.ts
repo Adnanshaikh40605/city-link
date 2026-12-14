@@ -14,6 +14,7 @@ import dailyUpdateRoutes from './routes/daily-updates.js';
 import socialRoutes from './routes/social.js';
 import socialGraphRoutes from './routes/social-graph.js';
 import usersRoutes from './routes/users.js';
+import appVersionRoutes from './routes/app-version.js';
 import analyticsRoutes from './routes/analytics.js';
 import { pollsPublicRouter, pollsAdminRouter } from './routes/polls.js';
 import { adsPublicRouter, adsAdminRouter } from './routes/ads.js';
@@ -43,6 +44,7 @@ export function createApp() {
   app.use('/social', socialGraphRoutes);
   app.use('/social', socialRoutes);
   app.use('/users', usersRoutes);
+  app.use('/app', appVersionRoutes);
   app.use('/analytics', analyticsRoutes);
   app.use('/polls', pollsPublicRouter);
   app.use('/admin/polls', requireAuth, requireAdmin, pollsAdminRouter);
