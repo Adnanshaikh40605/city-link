@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth, type AuthedRequest } from '../middleware/auth.js';
+import { sendPushToUser } from '../lib/push.js';
 
 const router = Router();
 
@@ -38,6 +39,21 @@ async function findActiveUser(id: string) {
 
 function conversationPairKey(a: string, b: string): string {
   return [a, b].sort().join(':');
+}
+
+function messageContent(msg: {
+  contentType: string | null;
+  contentId: string | null;
+  contentTitle: string | null;
+  contentThumb: string | null;
+}) {
+  if (!msg.contentType || !msg.contentId) return null;
+  return {
+    type: msg.contentType,
+    id: msg.contentId,
+    title: msg.contentTitle ?? '',
+    thumbnailUrl: msg.contentThumb ?? '',
+  };
 }
 
 const memberUserSelect = {
@@ -89,6 +105,14 @@ router.post('/follow/:userId', requireAuth, async (req: AuthedRequest, res) => {
   await prisma.follow.create({
     data: { followerId: me, followingId: targetId },
   });
+  const follower = await findActiveUser(me);
+  if (follower) {
+    void sendPushToUser(targetId, {
+      title: 'New follower',
+      body: `${follower.nickname || follower.name} started following you`,
+      data: { type: 'follow', userId: me },
+    });
+  }
   return res.json({ following: true, userId: targetId });
 });
 
@@ -313,6 +337,7 @@ router.get('/conversations', requireAuth, async (req: AuthedRequest, res) => {
               id: last.id,
               text: last.text,
               senderId: last.senderId,
+              content: messageContent(last),
               createdAt: last.createdAt.toISOString(),
             }
           : null,
@@ -414,6 +439,7 @@ router.get(
         conversationId: msg.conversationId,
         senderId: msg.senderId,
         text: msg.text,
+        content: messageContent(msg),
         createdAt: msg.createdAt.toISOString(),
         // "Read" receipt: my message is read once the peer opened the chat after it.
         readAt:
@@ -433,11 +459,22 @@ router.post(
     const conversationId = String(req.params.id || '').trim();
     const me = req.userId!;
     const parsed = z
-      .object({ text: z.string().trim().min(1).max(2000) })
+      .object({
+        text: z.string().trim().max(2000).default(''),
+        content: z
+          .object({
+            type: z.enum(['video', 'photo']),
+            id: z.string().trim().min(1).max(200),
+            title: z.string().trim().max(300).default(''),
+            thumbnailUrl: z.string().trim().max(1000).default(''),
+          })
+          .optional(),
+      })
       .safeParse(req.body);
-    if (!parsed.success) {
+    if (!parsed.success || (!parsed.data.text && !parsed.data.content)) {
       return res.status(400).json({ error: 'Message text is required.' });
     }
+    const content = parsed.data.content;
 
     const membership = await prisma.conversationMember.findUnique({
       where: {
@@ -466,7 +503,11 @@ router.post(
         data: {
           conversationId,
           senderId: me,
-          text: parsed.data.text,
+          text: parsed.data.text || content?.title || 'Shared content',
+          contentType: content?.type ?? null,
+          contentId: content?.id ?? null,
+          contentTitle: content?.title || null,
+          contentThumb: content?.thumbnailUrl || null,
         },
       });
       await tx.conversation.update({
@@ -485,18 +526,64 @@ router.post(
       return created;
     });
 
+    if (peer) {
+      const preview = content
+        ? `shared ${content.title || 'a ' + content.type}`
+        : message.text.length > 120
+          ? `${message.text.slice(0, 117)}...`
+          : message.text;
+      void sendPushToUser(peer.userId, {
+        title: meUser.nickname || meUser.name,
+        body: content ? `${meUser.nickname || meUser.name} ${preview}` : preview,
+        data: { type: 'message', conversationId, senderId: me },
+      });
+    }
+
     return res.status(201).json({
       message: {
         id: message.id,
         conversationId: message.conversationId,
         senderId: message.senderId,
         text: message.text,
+        content: messageContent(message),
         createdAt: message.createdAt.toISOString(),
         sender: publicPeer(meUser),
       },
     });
   },
 );
+
+router.post('/devices', requireAuth, async (req: AuthedRequest, res) => {
+  const parsed = z
+    .object({
+      token: z.string().trim().min(20).max(4096),
+      platform: z.string().trim().max(20).default('android'),
+    })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: 'A valid device token is required.' });
+  }
+  await prisma.deviceToken.upsert({
+    where: { token: parsed.data.token },
+    update: { userId: req.userId!, platform: parsed.data.platform },
+    create: {
+      userId: req.userId!,
+      token: parsed.data.token,
+      platform: parsed.data.platform,
+    },
+  });
+  return res.json({ ok: true });
+});
+
+router.delete('/devices', requireAuth, async (req: AuthedRequest, res) => {
+  const token = String(req.body?.token || req.query.token || '').trim();
+  if (token) {
+    await prisma.deviceToken.deleteMany({
+      where: { token, userId: req.userId! },
+    });
+  }
+  return res.json({ ok: true });
+});
 
 router.post('/block/:userId', requireAuth, async (req: AuthedRequest, res) => {
   const targetId = String(req.params.userId || '').trim();
