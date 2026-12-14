@@ -383,10 +383,16 @@ router.get(
       return res.status(404).json({ error: 'Conversation not found.' });
     }
 
-    const take = Math.min(100, Math.max(1, Number(req.query.limit) || 50));
-    const messages = await prisma.directMessage.findMany({
+    const take = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+    const peerMembership = await prisma.conversationMember.findFirst({
+      where: { conversationId, userId: { not: me } },
+      select: { lastReadAt: true },
+    });
+    const peerLastReadAt = peerMembership?.lastReadAt ?? null;
+    // Newest N messages (re-sorted oldest → newest for the client).
+    const latestFirst = await prisma.directMessage.findMany({
       where: { conversationId },
-      orderBy: { createdAt: 'asc' },
+      orderBy: { createdAt: 'desc' },
       take,
       include: {
         sender: {
@@ -401,6 +407,7 @@ router.get(
       },
     });
 
+    const messages = latestFirst.reverse();
     return res.json({
       data: messages.map((msg) => ({
         id: msg.id,
@@ -408,6 +415,11 @@ router.get(
         senderId: msg.senderId,
         text: msg.text,
         createdAt: msg.createdAt.toISOString(),
+        // "Read" receipt: my message is read once the peer opened the chat after it.
+        readAt:
+          msg.senderId === me && peerLastReadAt && peerLastReadAt >= msg.createdAt
+            ? peerLastReadAt.toISOString()
+            : null,
         sender: publicPeer(msg.sender),
       })),
     });
